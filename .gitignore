@@ -26,3 +26,10 @@ dist-ssr
 # Environment variables
 .env
 backend/.env
+
+# Passwords
+*pass.md
+
+# Python
+__pycache__/
+*.py[cod]
