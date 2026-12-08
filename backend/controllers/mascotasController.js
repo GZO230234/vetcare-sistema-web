@@ -1,9 +1,18 @@
 const pool = require('../db');
 
+// Foto opcional: debe ser una imagen en formato data URL (jpeg, png o webp) de tamaño razonable
+const FOTO_REGEX = /^data:image\/(jpeg|png|webp);base64,/;
+const FOTO_MAX_CARACTERES = 1500000;
+
 const registrarMascota = async (req, res) => {
-  const { usuario_id, nombre, tipo, raza, anos, meses, descripcion } = req.body;
+  const { usuario_id, nombre, tipo, raza, anos, meses, descripcion, foto } = req.body;
 
   try {
+    // 0. Validar la foto, si se envió
+    if (foto && (typeof foto !== 'string' || !FOTO_REGEX.test(foto) || foto.length > FOTO_MAX_CARACTERES)) {
+      return res.status(400).json({ error: 'La foto no es válida o es demasiado grande.' });
+    }
+
     // 1. Validar máximo de 5 mascotas por usuario (solo mascotas activas)
     const countQuery = await pool.query('SELECT COUNT(*) FROM mascotas WHERE usuario_id = $1 AND activo = true', [usuario_id]);
     const mascotaCount = parseInt(countQuery.rows[0].count, 10);
@@ -20,9 +29,9 @@ const registrarMascota = async (req, res) => {
 
     // 3. Insertar la nueva mascota
     const newMascota = await pool.query(
-      `INSERT INTO mascotas (usuario_id, nombre, tipo, raza, edad, descripcion)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [usuario_id, nombre, tipo, raza, edad, descripcion]
+      `INSERT INTO mascotas (usuario_id, nombre, tipo, raza, edad, descripcion, foto)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [usuario_id, nombre, tipo, raza, edad, descripcion, foto || null]
     );
 
     res.status(201).json({

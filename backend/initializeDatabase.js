@@ -59,6 +59,7 @@ async function initializeDatabase() {
     );
   `);
   await pool.query('ALTER TABLE mascotas ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true;');
+  await pool.query('ALTER TABLE mascotas ADD COLUMN IF NOT EXISTS foto TEXT;');
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS citas (

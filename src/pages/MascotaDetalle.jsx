@@ -145,7 +145,7 @@ function MascotaDetalle() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', flex: '1', maxWidth: '300px' }}>
               <div style={{ backgroundColor: 'white', padding: '2rem', borderRadius: '16px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
                 <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-                  <img src="/images/huella.png" alt="Mascota" style={{ width: '120px', height: '120px', objectFit: 'contain' }} />
+                  <img src={mascota.foto || '/images/huella.png'} alt="Mascota" style={{ width: '120px', height: '120px', objectFit: mascota.foto ? 'cover' : 'contain', borderRadius: mascota.foto ? '50%' : '0' }} />
                   <h2 style={{ margin: '1rem 0 0 0', color: '#2c3e50', fontSize: '1.5rem' }}>{mascota.nombre}</h2>
                   <p style={{ margin: 0, color: '#64748b', textTransform: 'capitalize', fontSize: '1.1rem' }}>{mascota.tipo}</p>
                 </div>

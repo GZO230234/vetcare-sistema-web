@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
+    "@capacitor/camera": "^8.2.7",
     "@capacitor/core": "^8.6.0",
     "@paypal/react-paypal-js": "^10.1.2",
     "mammoth": "^1.12.0",

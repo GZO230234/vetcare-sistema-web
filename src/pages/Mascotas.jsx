@@ -1,6 +1,24 @@
 import { useState, useEffect } from 'react';
 import { useLocation, Navigate, Link, useNavigate } from 'react-router-dom';
+import { Camera, MediaTypeSelection } from '@capacitor/camera';
 import '../App.css';
+
+// Reduce la imagen a un máximo de 640 px por lado y la convierte a JPEG para que pese poco
+const comprimirImagen = (src, maxLado = 640, calidad = 0.7) => new Promise((resolve, reject) => {
+  const img = new Image();
+  img.onload = () => {
+    const escala = Math.min(1, maxLado / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * escala);
+    canvas.height = Math.round(img.height * escala);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    resolve(canvas.toDataURL('image/jpeg', calidad));
+  };
+  img.onerror = () => reject(new Error('No se pudo leer la imagen'));
+  img.src = src;
+});
+
+const origenDeImagen = (media) => media.webPath || (media.thumbnail ? 'data:image/jpeg;base64,' + media.thumbnail : null);
 
 function Mascotas() {
   const location = useLocation();
@@ -11,6 +29,8 @@ function Mascotas() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' o 'list'
+  const [foto, setFoto] = useState('');
+  const [fotoError, setFotoError] = useState('');
   
   const [formData, setFormData] = useState({
     nombre: '',
@@ -74,6 +94,24 @@ function Mascotas() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
+  const manejarFoto = async (obtener) => {
+    setFotoError('');
+    try {
+      const src = origenDeImagen(await obtener());
+      if (src) setFoto(await comprimirImagen(src));
+    } catch (err) {
+      // Si el usuario cancela no se muestra error
+      if (!/cancel/i.test(err?.message || '')) setFotoError('No se pudo obtener la foto. Intenta de nuevo.');
+    }
+  };
+
+  const tomarFoto = () => manejarFoto(() => Camera.takePhoto({ quality: 80, correctOrientation: true }));
+
+  const elegirDeGaleria = () => manejarFoto(async () => {
+    const { results } = await Camera.chooseFromGallery({ mediaType: MediaTypeSelection.Photo, allowMultipleSelection: false });
+    return results[0];
+  });
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -84,7 +122,8 @@ function Mascotas() {
         headers: { 'Authorization': 'Bearer ' + localStorage.getItem('token'), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           usuario_id: user.id,
-          ...formData
+          ...formData,
+          foto: foto || null
         })
       });
 
@@ -94,6 +133,7 @@ function Mascotas() {
         setMascotas([...mascotas, data.mascota]);
         setShowForm(false);
         setFormData({ nombre: '', tipo: 'perro', raza: '', anos: '0', meses: '0', descripcion: '' });
+        setFoto('');
       } else {
         setError(data.error || 'Hubo un error al registrar la mascota');
       }
@@ -236,13 +276,23 @@ function Mascotas() {
               </div>
 
               <div>
-                <label>Imagen de la Mascota:</label>
-                <div style={{ marginTop: '0.5rem' }}>
-                  <button type="button" style={{ padding: '0.5rem 1rem', cursor: 'pointer' }} onClick={() => alert('Función de subida de imagen en desarrollo. Por ahora se usa la imagen por defecto.')}>
-                    Subir Imagen
-                  </button>
-                  <span style={{ marginLeft: '1rem', color: '#666' }}>Se usará imagen por defecto (huella.png)</span>
+                <label>Foto de la Mascota:</label>
+                <div style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                  <img
+                    src={foto || '/images/huella.png'}
+                    alt="Vista previa de la mascota"
+                    style={{ width: '90px', height: '90px', objectFit: foto ? 'cover' : 'contain', borderRadius: '12px', border: '1px solid #ddd', backgroundColor: '#fafafa' }}
+                  />
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button type="button" onClick={tomarFoto} style={{ padding: '0.5rem 1rem', cursor: 'pointer' }}>Tomar foto</button>
+                    <button type="button" onClick={elegirDeGaleria} style={{ padding: '0.5rem 1rem', cursor: 'pointer' }}>Elegir de la galería</button>
+                    {foto && (
+                      <button type="button" onClick={() => setFoto('')} style={{ padding: '0.5rem 1rem', cursor: 'pointer' }}>Quitar</button>
+                    )}
+                  </div>
                 </div>
+                {fotoError && <p style={{ color: '#f44336', margin: '0.5rem 0 0 0' }}>{fotoError}</p>}
+                {!foto && !fotoError && <p style={{ color: '#666', margin: '0.5rem 0 0 0' }}>Si no eliges una foto se usará la imagen por defecto.</p>}
               </div>
 
               <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
@@ -302,7 +352,7 @@ function Mascotas() {
                 onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'}
                 onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
               >
-                <img src="/images/huella.png" alt="Mascota" style={{ width: '100px', height: '100px', objectFit: 'contain', marginBottom: viewMode === 'grid' ? '1rem' : '0' }} />
+                <img src={mascota.foto || '/images/huella.png'} alt="Mascota" style={{ width: '100px', height: '100px', objectFit: mascota.foto ? 'cover' : 'contain', borderRadius: mascota.foto ? '50%' : '0', marginBottom: viewMode === 'grid' ? '1rem' : '0' }} />
                 
                 <div style={{ flex: 1 }}>
                   <h3 style={{ margin: '0 0 0.5rem 0', color: '#333' }}>
