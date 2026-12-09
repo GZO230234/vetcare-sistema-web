@@ -1,11 +1,13 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import '../App.css';
 
 function Home() {
+  const navigate = useNavigate();
+
   const handleSecretClick = () => {
     const pwd = prompt("Contraseña:");
-    if (pwd === EMPLOYEE_PASS) {
-      window.location.href = "/register-employee";
+    if (pwd === import.meta.env.VITE_EMPLOYEE_PASS) {
+      navigate("/register-employee");
     } else if (pwd !== null) {
       alert("Contraseña incorrecta");
     }
