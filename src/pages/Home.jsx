@@ -4,7 +4,7 @@ import '../App.css';
 function Home() {
   const handleSecretClick = () => {
     const pwd = prompt("Contraseña:");
-    if (pwd === "huellitas123") {
+    if (pwd === EMPLOYEE_PASS) {
       window.location.href = "/register-employee";
     } else if (pwd !== null) {
       alert("Contraseña incorrecta");
