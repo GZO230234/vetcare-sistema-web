@@ -62,6 +62,8 @@ async function initializeDatabase() {
   `);
   await pool.query('ALTER TABLE mascotas ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true;');
   await pool.query('ALTER TABLE mascotas ADD COLUMN IF NOT EXISTS foto TEXT;');
+  await pool.query('ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS token_recuperacion TEXT;');
+  await pool.query('ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS token_recuperacion_expira TIMESTAMP;');
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS citas (
