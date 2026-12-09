@@ -1,5 +1,9 @@
 const nodemailer = require('nodemailer');
 
+// En producción (Render) se usa la API HTTP de Brevo, porque el plan gratuito de Render
+// bloquea los puertos SMTP. En local, si no existe BREVO_API_KEY, se usa Gmail con Nodemailer.
+const usarBrevo = () => Boolean(process.env.BREVO_API_KEY);
+
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
@@ -8,25 +12,65 @@ const transporter = nodemailer.createTransport({
   }
 });
 
-const enviarCorreoValidacion = async (correo, token) => {
-  const urlVerificacion = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/verificar/${token}`;
-  
-  const mailOptions = {
+const enviarPorBrevo = async ({ to, subject, html, attachments }) => {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': process.env.BREVO_API_KEY,
+      'content-type': 'application/json',
+      accept: 'application/json'
+    },
+    body: JSON.stringify({
+      sender: { name: 'Vetcare', email: process.env.EMAIL_USER },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      ...(attachments && { attachment: attachments })
+    })
+  });
+  if (!res.ok) {
+    throw new Error(`Brevo respondió ${res.status}: ${await res.text()}`);
+  }
+};
+
+const enviarCorreo = async ({ to, subject, html, attachments }) => {
+  if (usarBrevo()) {
+    return enviarPorBrevo({
+      to,
+      subject,
+      html,
+      attachments: attachments && attachments.map(a => ({
+        name: a.filename,
+        content: a.content.toString('base64')
+      }))
+    });
+  }
+  return transporter.sendMail({
     from: `"Vetcare" <${process.env.EMAIL_USER}>`,
-    to: correo,
-    subject: 'Valida tu cuenta de Vetcare',
-    html: `
-      <h2>¡Bienvenido a Vetcare!</h2>
-      <p>Gracias por registrarte. Para poder iniciar sesión y acceder a todas las funcionalidades, necesitas verificar tu correo electrónico.</p>
-      <p>Por favor, haz clic en el siguiente enlace para activar tu cuenta:</p>
-      <a href="${urlVerificacion}" style="padding: 10px 20px; background-color: #4CAF50; color: white; text-decoration: none; border-radius: 5px; display: inline-block; margin-top: 10px;">Verificar mi cuenta</a>
-      <p style="margin-top: 20px; font-size: 0.9em; color: #555;">Si el botón no funciona, copia y pega este enlace en tu navegador:</p>
-      <p style="font-size: 0.8em; color: #777;">${urlVerificacion}</p>
-    `
-  };
+    to,
+    subject,
+    html,
+    attachments
+  });
+};
+
+const enviarCorreoValidacion = async (correo, token) => {
+  // La app usa HashRouter, por eso el enlace lleva /#/
+  const urlVerificacion = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/#/verificar/${token}`;
 
   try {
-    await transporter.sendMail(mailOptions);
+    await enviarCorreo({
+      to: correo,
+      subject: 'Valida tu cuenta de Vetcare',
+      html: `
+        <h2>¡Bienvenido a Vetcare!</h2>
+        <p>Gracias por registrarte. Para poder iniciar sesión y acceder a todas las funcionalidades, necesitas verificar tu correo electrónico.</p>
+        <p>Por favor, haz clic en el siguiente enlace para activar tu cuenta:</p>
+        <a href="${urlVerificacion}" style="padding: 10px 20px; background-color: #4CAF50; color: white; text-decoration: none; border-radius: 5px; display: inline-block; margin-top: 10px;">Verificar mi cuenta</a>
+        <p style="margin-top: 20px; font-size: 0.9em; color: #555;">Si el botón no funciona, copia y pega este enlace en tu navegador:</p>
+        <p style="font-size: 0.8em; color: #777;">${urlVerificacion}</p>
+      `
+    });
     console.log(`Correo de validación enviado exitosamente a ${correo}`);
   } catch (error) {
     console.error(`Error al enviar correo a ${correo}:`, error);
@@ -34,29 +78,26 @@ const enviarCorreoValidacion = async (correo, token) => {
 };
 
 const enviarRecetaPDF = async (correo, nombreCliente, nombreMascota, pdfBuffer) => {
-  const mailOptions = {
-    from: `"Vetcare" <${process.env.EMAIL_USER}>`,
-    to: correo,
-    subject: `Receta Médica - ${nombreMascota}`,
-    html: `
-      <h2>Hola, ${nombreCliente}.</h2>
-      <p>Esperamos que <strong>${nombreMascota}</strong> se recupere pronto.</p>
-      <p>Adjunto a este correo encontrarás el desglose de la consulta y la receta médica correspondiente.</p>
-      <br/>
-      <p>Saludos cordiales,</p>
-      <p><strong>El equipo de Vetcare</strong></p>
-    `,
-    attachments: [
-      {
-        filename: `Receta_${nombreMascota.replace(/\s+/g, '_')}.pdf`,
-        content: pdfBuffer,
-        contentType: 'application/pdf'
-      }
-    ]
-  };
-
   try {
-    await transporter.sendMail(mailOptions);
+    await enviarCorreo({
+      to: correo,
+      subject: `Receta Médica - ${nombreMascota}`,
+      html: `
+        <h2>Hola, ${nombreCliente}.</h2>
+        <p>Esperamos que <strong>${nombreMascota}</strong> se recupere pronto.</p>
+        <p>Adjunto a este correo encontrarás el desglose de la consulta y la receta médica correspondiente.</p>
+        <br/>
+        <p>Saludos cordiales,</p>
+        <p><strong>El equipo de Vetcare</strong></p>
+      `,
+      attachments: [
+        {
+          filename: `Receta_${nombreMascota.replace(/\s+/g, '_')}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf'
+        }
+      ]
+    });
     console.log(`Receta PDF enviada exitosamente a ${correo}`);
   } catch (error) {
     console.error(`Error al enviar receta PDF a ${correo}:`, error);

@@ -89,7 +89,8 @@ function MascotaDetalle() {
     if (window.confirm('¿Estás seguro de que quieres eliminar esta mascota? Esta acción no se puede revertir.')) {
       try {
         const response = await fetch(`${import.meta.env.VITE_API_URL}/api/mascotas/${id}`, {
-          method: 'DELETE'
+          method: 'DELETE',
+          headers: { 'Authorization': 'Bearer ' + localStorage.getItem('token') }
         });
         const data = await response.json();
         if (response.ok) {
