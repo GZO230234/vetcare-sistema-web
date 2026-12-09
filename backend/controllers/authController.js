@@ -2,7 +2,7 @@ const pool = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { enviarCorreoValidacion } = require('../utils/mailer');
+const { enviarCorreoValidacion, enviarCorreoRecuperacion } = require('../utils/mailer');
 
 const registerUser = async (req, res) => {
   const { nombres, apellidos, correo, telefono, direccion, codigoPostal, contrasena } = req.body;
@@ -192,11 +192,75 @@ const verifyEmail = async (req, res) => {
   }
 };
 
+// El mensaje es siempre el mismo exista o no el correo, para no revelar qué correos están registrados
+const MENSAJE_GENERICO_RECUPERACION = 'Si el correo está registrado, enviaremos un enlace para restablecer la contraseña.';
+
+const forgotPassword = async (req, res) => {
+  const { correo } = req.body;
+  if (!correo) {
+    return res.status(400).json({ error: 'El correo es requerido.' });
+  }
+
+  try {
+    const userResult = await pool.query('SELECT id, correo FROM usuarios WHERE correo = $1', [correo]);
+
+    if (userResult.rows.length > 0) {
+      const tokenRecuperacion = crypto.randomBytes(20).toString('hex');
+      await pool.query(
+        "UPDATE usuarios SET token_recuperacion = $1, token_recuperacion_expira = NOW() + INTERVAL '1 hour' WHERE id = $2",
+        [tokenRecuperacion, userResult.rows[0].id]
+      );
+      enviarCorreoRecuperacion(userResult.rows[0].correo, tokenRecuperacion);
+    }
+
+    // Se responde igual exista o no la cuenta, para no permitir adivinar correos registrados
+    res.json({ message: MENSAJE_GENERICO_RECUPERACION });
+  } catch (error) {
+    console.error('Error al solicitar recuperación de contraseña:', error);
+    res.status(500).json({ error: 'Hubo un error en el servidor.' });
+  }
+};
+
+const resetPassword = async (req, res) => {
+  const { token } = req.params;
+  const { contrasenaNueva } = req.body;
+
+  if (!contrasenaNueva || contrasenaNueva.length < 6) {
+    return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+  }
+
+  try {
+    const userResult = await pool.query(
+      'SELECT id FROM usuarios WHERE token_recuperacion = $1 AND token_recuperacion_expira > NOW()',
+      [token]
+    );
+
+    if (userResult.rows.length === 0) {
+      return res.status(400).json({ error: 'El enlace para restablecer la contraseña es inválido o ya expiró.' });
+    }
+
+    const saltRounds = 10;
+    const contrasenaHash = await bcrypt.hash(contrasenaNueva, saltRounds);
+
+    await pool.query(
+      'UPDATE usuarios SET contrasena_hash = $1, token_recuperacion = NULL, token_recuperacion_expira = NULL WHERE id = $2',
+      [contrasenaHash, userResult.rows[0].id]
+    );
+
+    res.json({ message: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' });
+  } catch (error) {
+    console.error('Error al restablecer la contraseña:', error);
+    res.status(500).json({ error: 'Hubo un error en el servidor.' });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   registerEmployee,
   getUserData,
   updateUser,
-  verifyEmail
+  verifyEmail,
+  forgotPassword,
+  resetPassword
 };

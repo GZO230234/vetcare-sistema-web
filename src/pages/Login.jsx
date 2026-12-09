@@ -62,6 +62,9 @@ function Login() {
               required 
             />
           </div>
+          <div style={{ textAlign: 'right', marginBottom: '0.75rem' }}>
+            <Link to="/olvide-contrasena" style={{ color: '#007BFF', textDecoration: 'none', fontSize: '0.9rem' }}>¿Olvidaste tu contraseña?</Link>
+          </div>
           <div className="form-group-checkbox">
             <input 
               type="checkbox" 

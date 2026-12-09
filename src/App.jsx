@@ -11,6 +11,8 @@ import NuevaCita from './pages/NuevaCita';
 import CitaDetalle from './pages/CitaDetalle';
 import Configuracion from './pages/Configuracion';
 import VerificarCorreo from './pages/VerificarCorreo';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 
 function App() {
   return (
@@ -28,6 +30,8 @@ function App() {
         <Route path="/citas/:id" element={<CitaDetalle />} />
         <Route path="/configuracion" element={<Configuracion />} />
         <Route path="/verificar/:token" element={<VerificarCorreo />} />
+        <Route path="/olvide-contrasena" element={<ForgotPassword />} />
+        <Route path="/restablecer/:token" element={<ResetPassword />} />
       </Routes>
     </Router>
   );

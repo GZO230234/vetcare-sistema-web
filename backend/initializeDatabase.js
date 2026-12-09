@@ -14,7 +14,9 @@ async function initializeDatabase() {
       rol VARCHAR(30) NOT NULL DEFAULT 'cliente',
       fecha_creacion TIMESTAMP NOT NULL DEFAULT NOW(),
       verificado BOOLEAN NOT NULL DEFAULT false,
-      token_validacion TEXT
+      token_validacion TEXT,
+      token_recuperacion TEXT,
+      token_recuperacion_expira TIMESTAMP
     );
   `);
 

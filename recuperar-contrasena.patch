@@ -1,0 +1,389 @@
+diff --git a/backend/controllers/authController.js b/backend/controllers/authController.js
+index cbe32b8..ddedb97 100644
+--- a/backend/controllers/authController.js
++++ b/backend/controllers/authController.js
+@@ -2,7 +2,7 @@ const pool = require('../db');
+ const bcrypt = require('bcrypt');
+ const jwt = require('jsonwebtoken');
+ const crypto = require('crypto');
+-const { enviarCorreoValidacion } = require('../utils/mailer');
++const { enviarCorreoValidacion, enviarCorreoRecuperacion } = require('../utils/mailer');
+ 
+ const registerUser = async (req, res) => {
+   const { nombres, apellidos, correo, telefono, direccion, codigoPostal, contrasena } = req.body;
+@@ -192,11 +192,75 @@ const verifyEmail = async (req, res) => {
+   }
+ };
+ 
++// El mensaje es siempre el mismo exista o no el correo, para no revelar qué correos están registrados
++const MENSAJE_GENERICO_RECUPERACION = 'Si el correo está registrado, enviaremos un enlace para restablecer la contraseña.';
++
++const forgotPassword = async (req, res) => {
++  const { correo } = req.body;
++  if (!correo) {
++    return res.status(400).json({ error: 'El correo es requerido.' });
++  }
++
++  try {
++    const userResult = await pool.query('SELECT id, correo FROM usuarios WHERE correo = $1', [correo]);
++
++    if (userResult.rows.length > 0) {
++      const tokenRecuperacion = crypto.randomBytes(20).toString('hex');
++      await pool.query(
++        "UPDATE usuarios SET token_recuperacion = $1, token_recuperacion_expira = NOW() + INTERVAL '1 hour' WHERE id = $2",
++        [tokenRecuperacion, userResult.rows[0].id]
++      );
++      enviarCorreoRecuperacion(userResult.rows[0].correo, tokenRecuperacion);
++    }
++
++    // Se responde igual exista o no la cuenta, para no permitir adivinar correos registrados
++    res.json({ message: MENSAJE_GENERICO_RECUPERACION });
++  } catch (error) {
++    console.error('Error al solicitar recuperación de contraseña:', error);
++    res.status(500).json({ error: 'Hubo un error en el servidor.' });
++  }
++};
++
++const resetPassword = async (req, res) => {
++  const { token } = req.params;
++  const { contrasenaNueva } = req.body;
++
++  if (!contrasenaNueva || contrasenaNueva.length < 6) {
++    return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
++  }
++
++  try {
++    const userResult = await pool.query(
++      'SELECT id FROM usuarios WHERE token_recuperacion = $1 AND token_recuperacion_expira > NOW()',
++      [token]
++    );
++
++    if (userResult.rows.length === 0) {
++      return res.status(400).json({ error: 'El enlace para restablecer la contraseña es inválido o ya expiró.' });
++    }
++
++    const saltRounds = 10;
++    const contrasenaHash = await bcrypt.hash(contrasenaNueva, saltRounds);
++
++    await pool.query(
++      'UPDATE usuarios SET contrasena_hash = $1, token_recuperacion = NULL, token_recuperacion_expira = NULL WHERE id = $2',
++      [contrasenaHash, userResult.rows[0].id]
++    );
++
++    res.json({ message: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' });
++  } catch (error) {
++    console.error('Error al restablecer la contraseña:', error);
++    res.status(500).json({ error: 'Hubo un error en el servidor.' });
++  }
++};
++
+ module.exports = {
+   registerUser,
+   loginUser,
+   registerEmployee,
+   getUserData,
+   updateUser,
+-  verifyEmail
++  verifyEmail,
++  forgotPassword,
++  resetPassword
+ };
+diff --git a/backend/initializeDatabase.js b/backend/initializeDatabase.js
+index 117a755..e03aac5 100644
+--- a/backend/initializeDatabase.js
++++ b/backend/initializeDatabase.js
+@@ -14,7 +14,9 @@ async function initializeDatabase() {
+       rol VARCHAR(30) NOT NULL DEFAULT 'cliente',
+       fecha_creacion TIMESTAMP NOT NULL DEFAULT NOW(),
+       verificado BOOLEAN NOT NULL DEFAULT false,
+-      token_validacion TEXT
++      token_validacion TEXT,
++      token_recuperacion TEXT,
++      token_recuperacion_expira TIMESTAMP
+     );
+   `);
+ 
+diff --git a/backend/routes/auth.js b/backend/routes/auth.js
+index 761cb58..cfacef1 100644
+--- a/backend/routes/auth.js
++++ b/backend/routes/auth.js
+@@ -1,7 +1,7 @@
+ const express = require('express');
+ const router = express.Router();
+ const authMiddleware = require('../middlewares/authMiddleware');
+-const { registerUser, loginUser, registerEmployee, getUserData, updateUser, verifyEmail } = require('../controllers/authController');
++const { registerUser, loginUser, registerEmployee, getUserData, updateUser, verifyEmail, forgotPassword, resetPassword } = require('../controllers/authController');
+ 
+ // GET /api/auth/verify/:token
+ router.get('/verify/:token', verifyEmail);
+@@ -15,6 +15,12 @@ router.post('/register-employee', registerEmployee);
+ // POST /api/auth/login
+ router.post('/login', loginUser);
+ 
++// POST /api/auth/forgot-password
++router.post('/forgot-password', forgotPassword);
++
++// POST /api/auth/reset-password/:token
++router.post('/reset-password/:token', resetPassword);
++
+ // GET /api/auth/user/:id
+ router.get('/user/:id', authMiddleware, getUserData);
+ 
+diff --git a/backend/utils/mailer.js b/backend/utils/mailer.js
+index 95e00f8..90d2f10 100644
+--- a/backend/utils/mailer.js
++++ b/backend/utils/mailer.js
+@@ -77,6 +77,30 @@ const enviarCorreoValidacion = async (correo, token) => {
+   }
+ };
+ 
++const enviarCorreoRecuperacion = async (correo, token) => {
++  // La app usa HashRouter, por eso el enlace lleva /#/
++  const urlRecuperacion = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/#/restablecer/${token}`;
++
++  try {
++    await enviarCorreo({
++      to: correo,
++      subject: 'Recupera tu contraseña de Vetcare',
++      html: `
++        <h2>Recuperación de contraseña</h2>
++        <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta de Vetcare.</p>
++        <p>Si fuiste tú, haz clic en el siguiente enlace para crear una nueva contraseña. El enlace es válido durante 1 hora:</p>
++        <a href="${urlRecuperacion}" style="padding: 10px 20px; background-color: #4CAF50; color: white; text-decoration: none; border-radius: 5px; display: inline-block; margin-top: 10px;">Restablecer mi contraseña</a>
++        <p style="margin-top: 20px; font-size: 0.9em; color: #555;">Si el botón no funciona, copia y pega este enlace en tu navegador:</p>
++        <p style="font-size: 0.8em; color: #777;">${urlRecuperacion}</p>
++        <p style="margin-top: 20px; font-size: 0.85em; color: #777;">Si tú no solicitaste este cambio, puedes ignorar este correo; tu contraseña seguirá siendo la misma.</p>
++      `
++    });
++    console.log(`Correo de recuperación enviado exitosamente a ${correo}`);
++  } catch (error) {
++    console.error(`Error al enviar correo de recuperación a ${correo}:`, error);
++  }
++};
++
+ const enviarRecetaPDF = async (correo, nombreCliente, nombreMascota, pdfBuffer) => {
+   try {
+     await enviarCorreo({
+@@ -106,5 +130,6 @@ const enviarRecetaPDF = async (correo, nombreCliente, nombreMascota, pdfBuffer)
+ 
+ module.exports = {
+   enviarCorreoValidacion,
++  enviarCorreoRecuperacion,
+   enviarRecetaPDF
+ };
+\ No newline at end of file
+diff --git a/src/App.jsx b/src/App.jsx
+index 887de0c..4480df4 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -11,6 +11,8 @@ import NuevaCita from './pages/NuevaCita';
+ import CitaDetalle from './pages/CitaDetalle';
+ import Configuracion from './pages/Configuracion';
+ import VerificarCorreo from './pages/VerificarCorreo';
++import ForgotPassword from './pages/ForgotPassword';
++import ResetPassword from './pages/ResetPassword';
+ 
+ function App() {
+   return (
+@@ -28,6 +30,8 @@ function App() {
+         <Route path="/citas/:id" element={<CitaDetalle />} />
+         <Route path="/configuracion" element={<Configuracion />} />
+         <Route path="/verificar/:token" element={<VerificarCorreo />} />
++        <Route path="/olvide-contrasena" element={<ForgotPassword />} />
++        <Route path="/restablecer/:token" element={<ResetPassword />} />
+       </Routes>
+     </Router>
+   );
+diff --git a/src/pages/Login.jsx b/src/pages/Login.jsx
+index a2c0e7b..51bb122 100644
+--- a/src/pages/Login.jsx
++++ b/src/pages/Login.jsx
+@@ -62,6 +62,9 @@ function Login() {
+               required 
+             />
+           </div>
++          <div style={{ textAlign: 'right', marginBottom: '0.75rem' }}>
++            <Link to="/olvide-contrasena" style={{ color: '#007BFF', textDecoration: 'none', fontSize: '0.9rem' }}>¿Olvidaste tu contraseña?</Link>
++          </div>
+           <div className="form-group-checkbox">
+             <input 
+               type="checkbox" 
+diff --git a/src/pages/ForgotPassword.jsx b/src/pages/ForgotPassword.jsx
+new file mode 100644
+index 0000000..fe21ebe
+--- /dev/null
++++ b/src/pages/ForgotPassword.jsx
+@@ -0,0 +1,74 @@
++import { useState } from 'react';
++import { Link } from 'react-router-dom';
++import './Auth.css';
++
++function ForgotPassword() {
++  const [correo, setCorreo] = useState('');
++  const [mensaje, setMensaje] = useState('');
++  const [error, setError] = useState('');
++  const [enviando, setEnviando] = useState(false);
++
++  const handleSubmit = async (e) => {
++    e.preventDefault();
++    setError('');
++    setMensaje('');
++    setEnviando(true);
++
++    try {
++      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/forgot-password`, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ correo })
++      });
++
++      const data = await response.json();
++
++      if (!response.ok) {
++        setError(data.error || 'Hubo un error al procesar la solicitud.');
++      } else {
++        setMensaje(data.message || 'Si el correo está registrado, enviaremos un enlace para restablecer la contraseña.');
++      }
++    } catch (err) {
++      console.error(err);
++      setError('No se pudo conectar al servidor.');
++    } finally {
++      setEnviando(false);
++    }
++  };
++
++  return (
++    <div className="auth-container">
++      <div className="auth-box" style={{ position: 'relative' }}>
++        <div style={{ position: 'absolute', top: '15px', left: '20px' }}>
++          <Link to="/login" style={{ color: '#007BFF', textDecoration: 'none', fontWeight: 'bold', fontSize: '0.9rem' }}>← Volver a iniciar sesión</Link>
++        </div>
++        <h2 style={{ marginTop: '20px' }}>¿Olvidaste tu contraseña?</h2>
++        <p style={{ color: '#555', fontSize: '0.95rem' }}>
++          Escribe tu correo y te enviaremos un enlace para crear una nueva contraseña.
++        </p>
++        {error && <div className="error-message">{error}</div>}
++        {mensaje && (
++          <div style={{ color: '#28a745', fontWeight: 'bold', margin: '1rem 0' }}>✅ {mensaje}</div>
++        )}
++        {!mensaje && (
++          <form onSubmit={handleSubmit} className="auth-form">
++            <div className="form-group">
++              <label>Correo Electrónico</label>
++              <input
++                type="email"
++                value={correo}
++                onChange={(e) => setCorreo(e.target.value)}
++                required
++              />
++            </div>
++            <button type="submit" className="auth-btn" disabled={enviando}>
++              {enviando ? 'Enviando...' : 'Enviar enlace de recuperación'}
++            </button>
++          </form>
++        )}
++      </div>
++    </div>
++  );
++}
++
++export default ForgotPassword;
+diff --git a/src/pages/ResetPassword.jsx b/src/pages/ResetPassword.jsx
+new file mode 100644
+index 0000000..767ca99
+--- /dev/null
++++ b/src/pages/ResetPassword.jsx
+@@ -0,0 +1,93 @@
++import { useState } from 'react';
++import { useParams, Link, useNavigate } from 'react-router-dom';
++import './Auth.css';
++
++function ResetPassword() {
++  const { token } = useParams();
++  const navigate = useNavigate();
++  const [contrasenaNueva, setContrasenaNueva] = useState('');
++  const [confirmacion, setConfirmacion] = useState('');
++  const [mensaje, setMensaje] = useState('');
++  const [error, setError] = useState('');
++  const [enviando, setEnviando] = useState(false);
++
++  const handleSubmit = async (e) => {
++    e.preventDefault();
++    setError('');
++    setMensaje('');
++
++    if (contrasenaNueva !== confirmacion) {
++      setError('Las contraseñas no coinciden.');
++      return;
++    }
++
++    setEnviando(true);
++    try {
++      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/reset-password/${token}`, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ contrasenaNueva })
++      });
++
++      const data = await response.json();
++
++      if (!response.ok) {
++        setError(data.error || 'El enlace es inválido o ya expiró.');
++      } else {
++        setMensaje(data.message || 'Contraseña actualizada correctamente.');
++        setTimeout(() => navigate('/login'), 2500);
++      }
++    } catch (err) {
++      console.error(err);
++      setError('No se pudo conectar al servidor.');
++    } finally {
++      setEnviando(false);
++    }
++  };
++
++  return (
++    <div className="auth-container">
++      <div className="auth-box">
++        <h2>Crear nueva contraseña</h2>
++        {error && <div className="error-message">{error}</div>}
++        {mensaje && (
++          <div style={{ color: '#28a745', fontWeight: 'bold', margin: '1rem 0' }}>✅ {mensaje}</div>
++        )}
++        {!mensaje && (
++          <form onSubmit={handleSubmit} className="auth-form">
++            <div className="form-group">
++              <label>Nueva contraseña</label>
++              <input
++                type="password"
++                value={contrasenaNueva}
++                onChange={(e) => setContrasenaNueva(e.target.value)}
++                minLength={6}
++                required
++              />
++            </div>
++            <div className="form-group">
++              <label>Confirmar contraseña</label>
++              <input
++                type="password"
++                value={confirmacion}
++                onChange={(e) => setConfirmacion(e.target.value)}
++                minLength={6}
++                required
++              />
++            </div>
++            <button type="submit" className="auth-btn" disabled={enviando}>
++              {enviando ? 'Guardando...' : 'Restablecer contraseña'}
++            </button>
++          </form>
++        )}
++        {mensaje && (
++          <div className="auth-footer">
++            <Link to="/login" className="auth-link">Ir a iniciar sesión</Link>
++          </div>
++        )}
++      </div>
++    </div>
++  );
++}
++
++export default ResetPassword;

@@ -77,6 +77,30 @@ const enviarCorreoValidacion = async (correo, token) => {
   }
 };
 
+const enviarCorreoRecuperacion = async (correo, token) => {
+  // La app usa HashRouter, por eso el enlace lleva /#/
+  const urlRecuperacion = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/#/restablecer/${token}`;
+
+  try {
+    await enviarCorreo({
+      to: correo,
+      subject: 'Recupera tu contraseña de Vetcare',
+      html: `
+        <h2>Recuperación de contraseña</h2>
+        <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta de Vetcare.</p>
+        <p>Si fuiste tú, haz clic en el siguiente enlace para crear una nueva contraseña. El enlace es válido durante 1 hora:</p>
+        <a href="${urlRecuperacion}" style="padding: 10px 20px; background-color: #4CAF50; color: white; text-decoration: none; border-radius: 5px; display: inline-block; margin-top: 10px;">Restablecer mi contraseña</a>
+        <p style="margin-top: 20px; font-size: 0.9em; color: #555;">Si el botón no funciona, copia y pega este enlace en tu navegador:</p>
+        <p style="font-size: 0.8em; color: #777;">${urlRecuperacion}</p>
+        <p style="margin-top: 20px; font-size: 0.85em; color: #777;">Si tú no solicitaste este cambio, puedes ignorar este correo; tu contraseña seguirá siendo la misma.</p>
+      `
+    });
+    console.log(`Correo de recuperación enviado exitosamente a ${correo}`);
+  } catch (error) {
+    console.error(`Error al enviar correo de recuperación a ${correo}:`, error);
+  }
+};
+
 const enviarRecetaPDF = async (correo, nombreCliente, nombreMascota, pdfBuffer) => {
   try {
     await enviarCorreo({
@@ -106,5 +130,6 @@ const enviarRecetaPDF = async (correo, nombreCliente, nombreMascota, pdfBuffer) 
 
 module.exports = {
   enviarCorreoValidacion,
+  enviarCorreoRecuperacion,
   enviarRecetaPDF
 };
